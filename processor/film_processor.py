@@ -12,6 +12,7 @@ from utils.helpers import (
 )
 from .renderers_135 import Renderer135
 from .renderers_120 import Renderer120
+from .pack_library import selected_pack_image
 from .config_schema import validate_config, sanitize_config
 from .filename_utils import generate_output_filename
 from .edge_text import generate_edge_text as _generate_edge_text_pure
@@ -24,6 +25,11 @@ from .image_pipeline import (
 class FilmProcessor:
     def __init__(self, config, on_done=None):
         self.config = config
+        # Keep both batch style passes and archive callbacks bound to the same
+        # built-in resource. Do not edit the caller's config/custom path.
+        bundled_pack = selected_pack_image(config)
+        if isinstance(config.get("pack_preset"), str) and config["pack_preset"] and bundled_pack:
+            self.config = {**config, "pack_image": str(bundled_pack), "pack_preset": ""}
         # 可选回调 (config, outputs) -> None，渲染成功后触发。
         # 银盐册靠它记录「这卷拍了多少张、产物在哪」；不传就完全不触发，
         # 现有调用方（api/main.py、测试、脚本）行为不变。

@@ -36,6 +36,7 @@ from processor.config_schema import (
 from processor.image_pipeline import process_135_image as _process_135_image
 from processor.image_pipeline import process_120_image as _process_120_image
 from processor.api_render import render_135, render_120
+from processor.pack_library import film_packs, read_pack_bytes
 
 MAX_UPLOAD_IMAGES = 72
 MAX_UPLOAD_BYTES_PER_FILE = 40 * 1024 * 1024
@@ -144,6 +145,26 @@ async def serve_icon_512():
         return Response(content=f.read(), media_type="image/png")
 
 
+@app.get("/api/pack-library", summary="胶卷包装图库", description="随服务打包的用户原图；无需联网。")
+def pack_library():
+    return {"packs": [{
+        "id": item["id"], "brand": item["brand"], "model": item["model"],
+        "aliases": item["aliases"], "source_file": item["source_file"],
+        "width": item["width"], "height": item["height"],
+        "image_url": f"/api/pack-library/{item['id']}/image",
+    } for item in film_packs()]}
+
+
+@app.get("/api/pack-library/{pack_id}/image", summary="胶卷包装原图")
+def pack_library_image(pack_id: str):
+    data = read_pack_bytes(pack_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Unknown pack image")
+    # Read from the verified archive member, not from a request or URL path.
+    return Response(content=data, media_type="image/jpeg",
+                    headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
 # ---------------------------------------------------------------------------
 # API Endpoint
 # ---------------------------------------------------------------------------
@@ -178,6 +199,7 @@ async def render_film_sheet(
     info_lang: str = Form("en", description="标签语言：zh 中文 / en 英文"),
     edge_text: str = Form("", description="自定义边字（留空则自动从胶卷信息生成）"),
     pack_image_path: str = Form("", description="已弃用：请使用 pack_image_file 上传包装图"),
+    pack_preset: str = Form("", description="图库中的包装 ID（可选）；自定义上传优先"),
     pack_position: str = Form("left", description="包装图位置：left 左侧 / right 右侧"),
     pack_border_stroke: bool = Form(True, description="包装图描边"),
     pack_size: int = Form(80, ge=10, le=100, description="包装图大小百分比"),
@@ -222,6 +244,7 @@ async def render_film_sheet(
         "info_lang": info_lang,
         "edge_text": edge_text,
         "pack_image": "",
+        "pack_preset": "",
         "pack_position": pack_position,
         "pack_border_stroke": pack_border_stroke,
         "pack_size": pack_size,
@@ -286,16 +309,22 @@ async def render_film_sheet(
         if pack_image_file and pack_image_file.filename:
             pack_data = await _read_upload(pack_image_file, MAX_UPLOAD_BYTES_TOTAL - total_bytes)
             with Image.open(io.BytesIO(pack_data)) as source:
-                pack_image = ImageOps.exif_transpose(source).convert("RGB")
+                pack_upload = ImageOps.exif_transpose(source).convert("RGB")
             pack_path = os.path.join(tmp_dir, "pack.png")
-            pack_image.save(pack_path)
+            pack_upload.save(pack_path)
             config["pack_image"] = pack_path
+        elif pack_preset:
+            if not read_pack_bytes(pack_preset):
+                raise HTTPException(status_code=400, detail="Unknown pack image")
+            config["pack_preset"] = pack_preset
 
         try:
             canvas = render_120(pil_images, config, is_preview=is_preview) if film_format == "120" \
                 else render_135(pil_images, config, is_preview=is_preview)
         except Exception as exc:
             raise HTTPException(status_code=422, detail="Unable to render this film sheet") from exc
+        if canvas is None:
+            raise HTTPException(status_code=422, detail="Unable to render this film sheet")
 
         buf = io.BytesIO()
         if output_format.upper() == "PNG":

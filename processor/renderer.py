@@ -5,6 +5,7 @@ import os
 from PIL import Image, ImageDraw, UnidentifiedImageError
 
 from utils.helpers import STYLE_COLORS, LABEL_MAP, INFO_LAYOUT, get_system_font
+from .pack_library import selected_pack_image
 
 
 class BaseRenderer:
@@ -141,7 +142,7 @@ class BaseRenderer:
         }
 
     def _load_pack_image(self):
-        pack_img_path = self.config.get('pack_image', '')
+        pack_img_path = selected_pack_image(self.config)
         if isinstance(pack_img_path, Image.Image):
             pack_img = pack_img_path.copy().convert('RGB')
             self.processor._pack_img_original = pack_img
@@ -307,6 +308,10 @@ class BaseRenderer:
             canvas.paste(pack_resized, (pack_x, pack_y))
             # Left edge of pack (- gap), aa-scale coords — stored for _draw_info_block
             layout['_pi_left'] = pack_x - int(12 * aa_scale)
+        layout['_pack_art_rect'] = (
+            pack_x, pack_y, pack_x + pack_w_display * aa_scale,
+            pack_y + pack_h_display * aa_scale,
+        )
 
     # -- Info block --------------------------------------------------
 

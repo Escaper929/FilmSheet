@@ -26,6 +26,8 @@ FILMSHEET_RATE_LIMIT_WINDOW_SECONDS=60
 
 Clients then send the optional key as the `X-API-Key` request header. Pack
 images must be uploaded as `pack_image_file`; server file paths are rejected.
+`pack_preset` is a separate, allow-listed ID for a bundled pack. If both are
+provided, the custom file takes precedence. Render jobs never fetch artwork remotely.
 
 ### Docker
 
@@ -76,6 +78,7 @@ docker run -d --name filmsheet \
 | `info_lang` | string | "en" | 标签语言：zh/en |
 | `edge_text` | string | "" | 自定义边字 |
 | `pack_image_file` | file | - | 可选的胶卷包装图上传文件 |
+| `pack_preset` | string | - | 可选的内置包装图 ID；与上传同时提供时，上传优先 |
 | `pack_position` | string | "left" | 包装图位置 |
 | `pack_border_stroke` | bool | true | 包装图描边 |
 | `pack_size` | int | 80 | 包装图大小百分比 |
@@ -86,6 +89,8 @@ docker run -d --name filmsheet \
 **响应：** 渲染后的图片（JPEG/PNG）
 
 ### GET /health
+
+`GET /api/pack-library` 列出随服务打包的 56 张用户提供的原图，每项含 `id`、`brand`、`model`、`aliases`、`source_file`、`width`、`height` 和 `image_url`。`GET /api/pack-library/{id}/image` 返回归档中的原始 JPEG 字节；仅接受目录内的 ID，不接受路径，也不访问外网。Web 可搜索与选择图库图，自定义上传 `pack_image_file` 始终保留并覆盖已选的图库素材。单张网页渲染会保留包装小图于右上角，不覆盖扫描照片。前端与 API 分开部署时，请将 API 地址指向服务并按需配置 `FILMSHEET_CORS_ORIGINS`。Docker 镜像包含原图包与目录。素材说明见 `assets/pack-images/README.md`。
 
 健康检查。
 

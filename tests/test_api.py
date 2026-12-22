@@ -1,6 +1,7 @@
 """Smoke tests for the FastAPI rendering endpoint."""
 
 import io
+from pathlib import Path
 import unittest
 
 from fastapi.testclient import TestClient
@@ -200,6 +201,82 @@ class TestRenderAPI(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+    def test_bundled_pack_is_rendered_and_takes_precedence_over_an_upload(self):
+        packs = self.client.get("/api/pack-library").json()["packs"]
+        self.assertEqual(len(packs), 56)
+        pack = next(p for p in packs if p["source_file"] == "KODAK PORTRA400.jpg")
+        second = next(p for p in packs if p["source_file"] == "乐凯SHD400二代.jpg")
+        self.assertEqual(pack["image_url"], f"/api/pack-library/{pack['id']}/image")
+        self.assertEqual(pack["source_file"], "KODAK PORTRA400.jpg")
+        self.assertEqual(len({p["aliases"] for p in packs}), 56)
+        image_response = self.client.get(pack["image_url"])
+        self.assertEqual(image_response.status_code, 200)
+        self.assertEqual(image_response.headers["content-type"], "image/jpeg")
+        self.assertEqual(image_response.headers["x-content-type-options"], "nosniff")
+        with Image.open(io.BytesIO(image_response.content)) as image:
+            self.assertEqual(image.size, (pack["width"], pack["height"]))
+            self.assertEqual(image.format, "JPEG")
+            self.assertEqual(image.width, image.height)
+            _, original = __import__("processor.pack_library", fromlist=["pack_artwork"]).pack_artwork(pack["id"])
+            self.assertEqual(image_response.content, original.read_bytes(), "serve the original JPG, not a resized thumb")
+
+        def render_pack(preset=None):
+            data = {"thumb_width": "300", "columns": "1", "pack_size": "100", "output_format": "PNG"}
+            if preset is not None:
+                data["pack_preset"] = preset
+            response = self.client.post("/render", files=self._image_files(), data=data)
+            self.assertEqual(response.status_code, 200, response.text)
+            return Image.open(io.BytesIO(response.content)).convert("RGB").copy()
+
+        # Compare real pixels across preset, upload, combination and no-pack.
+        custom = io.BytesIO()
+        Image.new("RGB", (32, 32), (0, 255, 0)).save(custom, format="PNG")
+        no_pack = render_pack()
+        bundled = render_pack(pack["id"])
+        self.assertNotEqual(bundled.tobytes(), no_pack.tobytes())
+        # Precedence uses distinct pack IDs so the two uploaded images really
+        # differ: a different stock design must not disappear behind the upload.
+        custom_data = {"thumb_width": "300", "columns": "1", "pack_size": "100", "output_format": "PNG"}
+        custom_file = [("pack_image_file", ("custom.png", custom.getvalue(), "image/png"))]
+        with_custom = self.client.post("/render", files=self._image_files() + custom_file, data=custom_data)
+        self.assertEqual(with_custom.status_code, 200, with_custom.text)
+        self.assertNotEqual(with_custom.content, bundled)
+        override_response = self.client.post("/render", files=self._image_files() + custom_file,
+                                             data={**custom_data, "pack_preset": packs[-1]["id"]})
+        self.assertEqual(override_response.status_code, 200, override_response.text)
+        self.assertEqual(override_response.content, with_custom.content)
+        self.assertNotEqual(override_response.content, render_pack(packs[-1]["id"]))
+        # A one-column web sheet must really contain the selected artwork;
+        # unlike the desktop single-photo mode it doesn't hide extras.
+        self.assertNotEqual(render_pack(pack["id"]).tobytes(), render_pack(second["id"]).tobytes())
+        # A built-in ID must never become a path traversal or a server-side fetch.
+        for invalid in ("../README", "/etc/passwd", "https://example.com/a.png"):
+            with self.subTest(invalid=invalid):
+                response = self.client.post("/render", files=self._image_files(), data={"pack_preset": invalid})
+                self.assertEqual(response.status_code, 400)
+                response = self.client.get(f"/api/pack-library/{invalid}/image")
+                self.assertIn(response.status_code, (404, 400))
+
+    def test_single_photo_and_multi_frame_keep_user_pack_visible(self):
+        packs = self.client.get("/api/pack-library").json()["packs"]
+        config = {"thumb_width": "300", "columns": "2", "pack_size": "100", "output_format": "PNG",
+                  "single_photo": "true"}
+        def render(multiple, preset):
+            response = self.client.post("/render", files=self._image_files() * (2 if multiple else 1), data={
+                **config, "pack_preset": preset})
+            self.assertEqual(response.status_code, 200, response.text)
+            return Image.open(io.BytesIO(response.content)).convert("RGB").copy()
+        for multiple in (True, False):
+            a, b = render(multiple, packs[0]["id"]), render(multiple, packs[-1]["id"])
+            self.assertEqual(a.size, b.size)
+            compact = Image.open(io.BytesIO(self.client.post("/render", files=self._image_files() * (2 if multiple else 1), data={
+                **config, "pack_preset": packs[0]["id"]}).content)).convert("RGB")
+            if multiple and not compact.width:
+                self.fail("multi-photo single-strip render must return an image")
+            self.assertEqual(compact.size, a.size)
+            self.assertNotEqual(a.tobytes(), b.tobytes())
+            self.assertNotEqual(a.tobytes(), render(multiple, "").tobytes())
 
     def test_pwa_assets_are_served(self):
         for path, media_type in (

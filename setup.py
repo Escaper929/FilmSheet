@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from filmsheet._version import __VERSION__
 
 APP = ['main.py']
-DATA_FILES = []
+DATA_FILES = [('assets/pack-images', ['catalog.json', '胶卷铭牌EINKY.zip'])]
 OPTIONS = {
     'argv_emulation': True,
     # 必须列出全部自研包：py2app 只按packages 递归收集，
@@ -17,7 +17,8 @@ OPTIONS = {
     'packages': ['PIL', 'tkinter', 'ttkthemes',
                  'ui', 'processor', 'engine', 'utils', 'filmsheet', 'archive'],
     'includes': ['tkinter', 'PIL', 'PIL.ImageTk', 'ttkthemes',
-                 'ui.rounded', 'ui.icons', 'ui.archive_page', 'ui.aa',
+                 'ui.rounded', 'ui.icons', 'ui.archive_page', 'ui.aa', 'ui.pack_library',
+                 'processor.pack_library',
                  'archive.models', 'archive.store', 'archive.service',
                  'archive.thumbs'],
     'iconfile': 'assets/icon.icns',

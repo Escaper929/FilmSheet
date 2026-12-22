@@ -15,6 +15,8 @@ COPY api/manifest.json .
 COPY api/sw.js .
 COPY api/icon-192.png .
 COPY api/icon-512.png .
+COPY assets/pack-images/catalog.json ./assets/pack-images/catalog.json
+COPY assets/pack-images/胶卷铭牌EINKY.zip ./assets/pack-images/
 COPY processor/ ./processor/
 COPY engine/ ./engine/
 COPY utils/ ./utils/

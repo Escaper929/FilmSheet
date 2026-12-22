@@ -20,6 +20,7 @@ from processor.config_schema import (
     THUMB_WIDTH_MIN,
     default_sub_format,
 )
+from processor.pack_library import film_packs, pack_image
 
 # 页面标题 + 分段导航图标（顺序即导航顺序）
 PAGES = [
@@ -172,6 +173,8 @@ class App:
             'sub_format': tk.StringVar(value=sub_format),
             'info_lang': tk.StringVar(value="en"),
             'pack_image': tk.StringVar(),
+            'pack_preset': tk.StringVar(),
+            'pack_custom': tk.StringVar(),
             'pack_position': tk.StringVar(value=cfg.get("pack_position", "left")),
             'pack_border_stroke': tk.BooleanVar(value=cfg.get("pack_border_stroke", True)),
             'processing_mode': tk.StringVar(value="positive"),
@@ -374,27 +377,69 @@ class App:
         )
         if path:
             self.pack_history = add_pack_image_history(path)
+            self.vars['pack_preset'].set("")
             self.vars['pack_image'].set(path)
             self.refresh_pack_combo()
 
     def clear_pack_image(self):
+        self.vars['pack_preset'].set("")
         self.vars['pack_image'].set("")
+        self.refresh_pack_combo()
+
+    def browse_pack_library(self):
+        from ui.pack_library import PackLibraryDialog
+        if self.vars['pack_preset'].get() and self.vars['pack_image'].get() and not self.vars['pack_image'].get().startswith("内置 · "):
+            self.vars['pack_image'].set(self.vars['pack_custom'].get())
+        self._pack_dialog = PackLibraryDialog(self.root, self.use_pack_preset,
+            selected_id=self.vars['pack_preset'].get(), colors=self.colors)
+
+    def use_pack_preset(self, pack_id):
+        if pack_image(pack_id) is None:
+            return False
+        custom = self.vars['pack_image'].get()
+        if not custom.startswith("内置 · ") and custom != "(无)":
+            self.vars['pack_custom'].set(custom)
+        self.vars['pack_preset'].set(pack_id)
+        self.refresh_pack_combo()
+        self.vars['pack_image'].set(self.vars['pack_custom'].get())
+        return True
 
     def refresh_pack_combo(self):
-        existing_paths = [p for p in self.pack_history if os.path.exists(p)]
+        existing_paths = [p for p in self.pack_history if os.path.isfile(p)]
         self.pack_history = existing_paths
-        current = self.vars['pack_image'].get()
-        values = ["(无)"] + existing_paths
-        self.pack_combo['values'] = values
-        if current in existing_paths:
+        packs = {item["id"]: f"内置 · {item['brand']} {item['model']}" for item in film_packs()}
+        preset = self.vars['pack_preset'].get()
+        if preset and preset in packs:
+            self.pack_combo.configure(values=[packs[preset], "(无)"] + existing_paths)
+            self.pack_combo.set(packs[preset])
+            return
+        current = self.vars['pack_custom'].get()
+        labels = {label: pack_id for pack_id, label in packs.items()}
+        self.pack_combo.configure(values=["(无)"] + existing_paths + list(labels))
+        if current in existing_paths + ["(无)"]:
             self.pack_combo.set(current)
         elif not current:
             self.pack_combo.set("(无)")
+        else:
+            # A restored template or an edited path need not be in recent history.
+            self.pack_combo.set(current if os.path.isfile(current) else "(无)")
 
     def on_pack_combo_change(self, event=None):
-        val = self.vars['pack_image'].get()
+        val = self._pack_combo_display.get()
+        labels = {f"内置 · {item['brand']} {item['model']}": item["id"] for item in film_packs()}
+        if val in labels:
+            self.use_pack_preset(labels[val])
+            return
         if val == "(无)":
-            self.vars['pack_image'].set("")
+            self.clear_pack_image()
+            return
+        self.vars['pack_preset'].set("")
+        self.vars['pack_custom'].set(val)
+        self.vars['pack_image'].set(val)
+
+    def _on_pack_combo_text(self, *_args):
+        if getattr(self, "pack_combo", None) is not None:
+            self.on_pack_combo_change()
 
     def _on_style_changed(self):
         """Called when render_style radiobutton changes."""
@@ -673,14 +718,16 @@ class App:
         b.columnconfigure(1, weight=1)
 
         ttk.Label(b, text="图片", font=self.fonts["body"]).grid(row=0, column=0, sticky=tk.W)
-        self.pack_combo = ttk.Combobox(b, textvariable=self.vars['pack_image'],
+        self.pack_combo = ttk.Combobox(b, textvariable=self.vars['pack_custom'],
                                        state="readonly", width=24, font=self.fonts["body"])
         self.pack_combo.grid(row=0, column=1, sticky=tk.EW, padx=8)
         self.pack_combo.bind("<<ComboboxSelected>>", self.on_pack_combo_change)
-        self._card_pill(b, text="浏览", command=self.browse_pack_image).grid(
+        self._card_pill(b, text="图库", command=self.browse_pack_library).grid(
             row=0, column=2, padx=(8, 6))
+        self._card_pill(b, text="浏览", command=self.browse_pack_image).grid(
+            row=0, column=3, padx=(0, 6))
         self._card_pill(b, text="清除", command=self.clear_pack_image).grid(
-            row=0, column=3)
+            row=0, column=4)
 
         ttk.Label(b, text="位置", font=self.fonts["body"]).grid(row=1, column=0, sticky=tk.W, pady=8)
         pos_combo = ttk.Combobox(b, textvariable=self.vars['pack_position'],
@@ -701,7 +748,16 @@ class App:
         ttk.Label(b, textvariable=self.vars['pack_size'], width=4,
                   font=self.fonts["body"]).grid(row=2, column=2, sticky=tk.W)
         ttk.Label(b, text="%", style="Muted.TLabel").grid(row=2, column=3, sticky=tk.W)
+        ttk.Label(b, text="从图库选原图（离线可用），或浏览本地图片。",
+                  style="CardMuted.TLabel").grid(row=3, column=0, columnspan=5, sticky=tk.W, pady=(8, 0))
 
+        # Do not bind the selection variable to the caption. Tk's string
+        # variable synchronization would replace the actual file/preset.
+        self.pack_combo.configure(textvariable="")
+        self._pack_combo_display = tk.StringVar(value="")
+        self.pack_combo.configure(textvariable=self._pack_combo_display)
+        self.pack_combo.bind("<<ComboboxSelected>>", self.on_pack_combo_change)
+        self._pack_combo_display.trace_add("write", self._on_pack_combo_text)
         self.refresh_pack_combo()
 
         # =====================================================================
@@ -835,7 +891,7 @@ class App:
     # ---- 模板管理 ----
 
     TEMPLATE_SAVE_KEYS = [
-        'film_format', 'sub_format', 'render_style', 'pack_image', 'pack_position',
+        'film_format', 'sub_format', 'render_style', 'pack_image', 'pack_preset', 'pack_position',
         'pack_size', 'pack_border_stroke', 'processing_mode', 'thumb_width', 'columns',
         'spacing', 'force_landscape', 'perf_mode', 'output_format', 'quality',
         'signature', 'batch_export_enabled', 'edge_text',
@@ -880,10 +936,18 @@ class App:
                             pass
                     else:
                         var.set(str(val) if val else "")
-        # Validate pack_image path exists
-        pack_img = tmpl.get('pack_image', '')
-        if pack_img and not os.path.exists(pack_img):
-            messagebox.showwarning("提示", f"模板中的包装图片不存在: {pack_img}")
+        # Builds predating the library have no pack_preset and keep working.
+        preset = tmpl.get('pack_preset', '')
+        if not preset or pack_image(preset) is None:
+            if preset:
+                self.vars['pack_preset'].set("")
+            self.vars['pack_custom'].set(tmpl.get('pack_image', ''))
+            self.vars['pack_image'].set(self.vars['pack_custom'].get())
+            pack_img = tmpl.get('pack_image', '')
+            if pack_img and not os.path.isfile(pack_img):
+                messagebox.showwarning("提示", f"模板中的包装图片不存在: {pack_img}")
+        self.refresh_pack_combo()
+        self.refresh_pack_combo()
         self.set_status(f"已加载模板: {name}")
 
     def save_new_template(self):
@@ -1377,8 +1441,9 @@ class App:
                           insertcolor=p["fg"], arrowcolor=p["fg_muted"], font=fonts["body"],
                           focuscolor=p["accent"])
         style.configure("TEntry", padding=(7, 6), background=p["surface"], **entry_opts)
+        style.configure("Card.TEntry", background=p["surface"], **entry_opts)
         style.configure("TCombobox", padding=(7, 6), arrowsize=13,
-                        background=p["field"], **entry_opts)
+                        **{**entry_opts, "background": p["field"]})
         style.map("TCombobox",
                   fieldbackground=[("readonly", p["field"])],
                   background=[("readonly", p["field"]), ("active", p["hover"])],
@@ -1393,11 +1458,19 @@ class App:
         style.configure("TButton", background=p["hover"], foreground=p["fg"],
                         bordercolor=p["border"], padding=(13, 6), font=fonts["body"],
                         relief="flat", focusthickness=0, focuscolor=p["accent"])
+        style.configure("Card.TButton", background=p["surface"],
+                        borderwidth=1, relief="solid", padding=(7, 7))
         style.map("TButton",
                   background=[("active", p["active"]), ("pressed", p["active"]),
                               ("disabled", p["bg"])],
                   foreground=[("active", p["fg"]), ("disabled", p["disabled"])],
                   bordercolor=[("active", p["accent"]), ("disabled", p["border"])])
+        style.map("Card.TButton",
+                  background=[("selected", p["accent"]), ("active", p["hover"]),
+                              ("disabled", p["bg"])],
+                  foreground=[("selected", p["accent_fg"])],
+                  bordercolor=[("selected", p["accent"])],
+                  lightcolor=[("selected", p["accent"])], darkcolor=[("selected", p["accent"])])
 
         # 滑杆：主窗口已换成自绘 RoundedScale，这里不再需要 ttk 的 Scale 样式
 

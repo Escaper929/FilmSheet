@@ -23,6 +23,10 @@ class FilmProcessorStub:
 
     def __init__(self, config):
         self.config = config
+        # Per-render resized image cache. Never share a cached thumbnail of a
+        # different rollout between requests in the server process.
+        self._size_cache = {}
+        self._pack_img_original = None
         self.engine = Strict135FilmEngine(dpi=300)
         # Font cache: (size, family) -> font object
     def _draw_info_block(

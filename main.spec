@@ -6,12 +6,15 @@ a = Analysis(
     ['main.py'],
     pathex=['.', 'ui', 'processor', 'engine', 'utils', 'filmsheet', 'archive'],
     binaries=[],
-    datas=[('assets/icon-1024.png', 'assets')],
+    datas=[('assets/icon-1024.png', 'assets'),
+           ('assets/pack-images/catalog.json', 'assets/pack-images'),
+           ('assets/pack-images/胶卷铭牌EINKY.zip', 'assets/pack-images')],
     hiddenimports=[
         'ui',
         'ui.rounded',
         'ui.icons',
         'ui.archive_page',
+        'ui.pack_library',
         # ui.aa 是抗锯齿形状生成器。CanvasAA 在 PillButton/RoundedCard/
         # SegmentedControl 的 __init__ 里是**函数体内导入**，PIL.ImageTk 更是
         # 运行时按需 import —— 静态分析极易漏掉，漏了会在打包后启动即崩。
@@ -21,6 +24,7 @@ a = Analysis(
         'processor.renderers_120',
         'processor.renderer',
         'processor.config_schema',
+        'processor.pack_library',
         'processor.edge_text',
         'processor.filename_utils',
         'processor.image_pipeline',

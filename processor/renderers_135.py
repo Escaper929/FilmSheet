@@ -4,6 +4,7 @@
 import math
 import random
 import time
+from PIL import Image, ImageDraw
 
 from .renderer import BaseRenderer
 
@@ -135,7 +136,12 @@ class Renderer135(BaseRenderer):
         show_extra = self.config.get('single_photo_show_extra', False)
 
         # Only draw pack/image/info/watermark in single-photo mode if show_extra is True
-        if not single_photo or show_extra:
+        # Ordinary one-column sheets (API and multi-frame film strips) still
+        # take packaging, labels and signatures. Only the compact single-photo
+        # layout suppresses them unless explicitly requested.
+        compact_single = self.config.get('single_photo_mode', False)
+        api_compact = single_photo and self.config.get("output_path") is None
+        if not api_compact and (not compact_single or show_extra):
             self._draw_pack_image(canvas, layout)
             self._draw_info_block(canvas, layout)
 
@@ -143,8 +149,25 @@ class Renderer135(BaseRenderer):
         if result == "已取消":
             return "已取消"
 
-        if not single_photo or show_extra:
+        if not compact_single or show_extra:
             self._draw_watermark(canvas, layout)
+        if api_compact:
+            # One web photo fills the compact frame, hiding the header where
+            # packaging normally lives. Place the original as a small print in
+            # the upper-right blank area, leaving the scanned photo untouched.
+            pack = layout.get("pack_img")
+            if pack is not None:
+                w, h = pack.size
+                max_side = max(1, min(canvas.width // 4, int(layout["strip_h"] * .45)))
+                factor = min(1.0, max_side / max(w, h))
+                tile = pack.resize((max(1, round(w * factor)), max(1, round(h * factor))), Image.LANCZOS)
+                offset = max(2, min(canvas.size) // 64)
+                px = max(offset, canvas.width - tile.width - offset)
+                py = offset
+                # Keep the picture's ratio and preserve the user's original.
+                frame_color = self.colors.get("pack_border", "#989898")
+                canvas.paste(tile, (px, py))
+                ImageDraw.Draw(canvas).rectangle((px - 1, py - 1, px + tile.width, py + tile.height), outline=frame_color, width=1)
 
         canvas = self._downscale_if_aa(canvas, layout)
 

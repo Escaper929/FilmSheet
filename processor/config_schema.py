@@ -94,6 +94,19 @@ FIELD_DEFS: dict[str, dict[str, Any]] = {
 
     # Pack image
     'pack_image':      {"type": "string", "default": ""},
+    # Optional installed catalogue ID; takes precedence when explicitly set.
+    'pack_preset':     {"type": "string", "default": "", "valid": ["", "01-agfa",
+        "02-fomapan", "03-fomapan", "04-fomapan", "05-ilford", "06-ilford",
+        "07-ilford", "08-ilford", "09-ilford", "10-ilford", "11-kodak",
+        "12-kodak", "13-kodak", "14-kodak", "15-kodak", "16-kodak", "17-kodak",
+        "18-kodak", "19-kodak", "20-kodak", "21-kodak", "22-kodak", "23-kodak",
+        "24-kodak", "25-kodak", "26-kodak", "27-kodak", "28-kodak", "29-kodak",
+        "30-kodak", "31-kodak", "32-kodak", "33-kodak", "34-kodak", "35-kodak",
+        "36-kodak", "37-harman", "38-harman", "39-shanghai", "40-lucky",
+        "41-lucky", "42-lucky", "43-kentmere", "44-kentmere", "45-kentmere",
+        "46-fujifilm", "47-fujifilm", "48-fujifilm", "49-fujifilm", "50-fujifilm",
+        "51-fujifilm", "52-fujifilm", "53-fujifilm", "54-fujifilm", "55-orwo",
+        "56-orwo"]},
     'pack_position':   {"type": "string", "default": "left", "valid": PACK_POSITIONS},
     'pack_border_stroke': {"type": "bool", "default": True},
     'render_style':    {"type": "string", "default": "lightbox", "valid": RENDER_STYLES},

@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image
 
 from processor.edge_text import generate_edge_text
+from processor.pack_library import film_packs, pack_artwork, pack_image, read_pack_bytes, selected_pack_image
 from processor.filename_utils import generate_output_filename
 from processor.image_pipeline import (
     process_135_image,
@@ -41,6 +42,7 @@ from processor.config_schema import (
     THUMB_WIDTH_MAX,
 )
 from utils.helpers import STYLE_COLORS, FILM_FORMAT_RATIOS, LABEL_MAP, INFO_LAYOUT, NO_COLON_FIELDS
+from ui.pack_library import pack_matches
 
 
 class _ImmediateFuture:
@@ -74,6 +76,74 @@ class _ImmediateExecutor:
         self._index += 1
         return future
 
+
+# ====================================================================
+# Supplied square artwork
+# ====================================================================
+
+class TestPackLibrary(unittest.TestCase):
+    def test_all_supplied_originals_are_square_and_identical_to_the_archive(self):
+        from hashlib import sha256
+        from zipfile import ZipFile
+        from processor.pack_library import _RESOURCE_DIR
+        packs = film_packs()
+        self.assertEqual(len(packs), 56)
+        self.assertEqual(len({item["id"] for item in packs}), 56)
+        self.assertEqual(len({item["sha256"] for item in packs}), 56)
+        with ZipFile(_RESOURCE_DIR / "胶卷铭牌EINKY.zip") as archive:
+            members = [item for item in archive.namelist() if item.lower().endswith(".jpg")]
+            self.assertEqual(len(members), 56)
+            for index, (member, item) in enumerate(zip(members, packs), 1):
+                with self.subTest(item=item["id"]):
+                    _, path = pack_artwork(item["id"])
+                    raw = archive.read(member)
+                    self.assertEqual(path.name, item["file"])
+                    self.assertEqual(member, item["source"] + "/" + item["source_file"])
+                    self.assertEqual(item["source_row"], index)
+                    self.assertEqual(path.read_bytes(), raw)
+                    self.assertEqual(read_pack_bytes(item["id"]), raw)
+                    self.assertEqual(sha256(raw).hexdigest(), item["sha256"])
+                    self.assertEqual(len(raw), item["bytes"])
+                    with Image.open(path) as image:
+                        self.assertEqual(image.format, "JPEG")
+                        self.assertEqual(image.width, image.height)
+                        self.assertEqual((image.width, image.height), (item["width"], item["height"]))
+                        self.assertEqual(image.getexif().get(274, 1), 1)
+        self.assertEqual([item["id"] for item in packs[:3]], ["01-agfa", "02-fomapan", "03-fomapan"])
+        self.assertEqual(next(item for item in packs if item["id"] == "42-lucky")["source_file"], "乐凯SHD400二代.jpg")
+
+    def test_only_the_bundled_id_resolves(self):
+        self.assertEqual(pack_image("../README"), None)
+        self.assertEqual(pack_image(str(pack_artwork(film_packs()[0]["id"])[1])), None)
+        self.assertEqual(pack_image("https://example.com/pack.png"), None)
+        self.assertEqual(pack_image(""), None)
+        self.assertIsNone(read_pack_bytes("../../Downloads/胶卷铭牌EINKY.zip"))
+
+    def test_preset_and_legacy_custom_path_are_independent(self):
+        item = film_packs()[0]
+        custom = "/用户/图片/custom.jpg"
+        self.assertEqual(selected_pack_image({"pack_preset": item["id"], "pack_image": custom}),
+                         pack_artwork(item["id"])[1])
+        self.assertEqual(selected_pack_image({"pack_preset": "", "pack_image": custom}), custom)
+        self.assertEqual(selected_pack_image({"pack_image": custom}), custom)
+        self.assertEqual(selected_pack_image({"pack_preset": "not-bundled", "pack_image": custom}), None)
+        self.assertFalse(sanitize_config({"pack_image": custom})["pack_preset"])
+        for invalid in ("../path", "https://example.com", 123):
+            with self.subTest(invalid=invalid):
+                ok, _ = validate_config({"pack_preset": invalid})
+                self.assertFalse(ok)
+
+    def test_catalogue_search_uses_all_brand_and_model_tokens(self):
+        gold = next(p for p in film_packs() if p["source_file"] == "KODAK Glod200.jpg")
+        self.assertTrue(pack_matches(gold, "KODAK 200"))
+        self.assertTrue(pack_matches(gold, "柯达 gold"))
+        self.assertTrue(pack_matches(gold, "Glod200"))
+        self.assertFalse(pack_matches(gold, "velvia"))
+        self.assertFalse(pack_matches(gold, "kodak velvia"))
+        fuji = [item for item in film_packs() if item["source_file"] == "富士C200旧版.jpg"]
+        self.assertEqual(len(fuji), 1)
+        self.assertTrue(pack_matches(fuji[0], "旧包装 C200"))
+        self.assertFalse(pack_matches(fuji[0], "SHD 400"))
 
 # ====================================================================
 # Edge text tests

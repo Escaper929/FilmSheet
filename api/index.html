@@ -375,7 +375,48 @@ body {
 }
 .toggle-switch.on::after { transform: translateX(20px); }
 
-/* API Config Modal */
+/* Bundled original packaging gallery */
+[hidden] { display: none !important; }
+.pack-library-toggle { margin: 10px 0 4px; }
+.pack-captions { font-size: 11px; color: var(--text-dim); margin-top: 9px; line-height: 1.5; }
+.pack-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  max-height: min(370px, 49dvh);
+  overflow-y: auto;
+  padding: 2px;
+  margin-top: 8px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.pack-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(255,255,255,0.03);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: center;
+  touch-action: manipulation;
+}
+.pack-card[aria-pressed="true"] { border-color: var(--primary); background: rgba(255,140,60,0.12); }
+.pack-card:focus-visible, .pack-clear:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.pack-card img { display: block; width: 88px; height: 88px; object-fit: contain; margin-bottom: 3px; background: #172238; border-radius: 3px; }
+.pack-card .pack-brand { display: block; font-size: 12px; font-weight: 600; }
+.pack-card .pack-model { display: block; font-size: 11px; line-height: 1.28; color: var(--text-dim); overflow-wrap: anywhere; }
+.pack-card .pack-chosen { position: absolute; right: 4px; top: 4px; display: none; border-radius: 4px; padding: 1px 5px; background: var(--primary); color: #2a1809; font-size: 10px; font-weight: 700; }
+.pack-card[aria-pressed="true"] .pack-chosen { display: block; }
+.pack-library-status { font-size: 12px; color: var(--text-dim); margin-top: 9px; }
+.pack-library-source { font-size: 11px; color: var(--text-dim); overflow-wrap: anywhere; margin-top: 4px; }
+.pack-clear { color: var(--primary); cursor: pointer; font-size: 12px; padding: 4px; }
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -489,8 +530,17 @@ body {
     <input type="file" id="packFileInput" accept="image/*" onchange="handlePackImage(this.files)" style="display:none">
     <div id="packImagePreview" style="display:none;margin-top:8px;text-align:center">
       <img id="packPreviewImg" style="max-height:80px;border-radius:8px">
+      <label class="pack-clear">选择本地图片<input type="file" accept="image/*" onchange="handlePackImage(this.files)" hidden></label>
       <button onclick="clearPackImage()" style="background:none;border:none;color:var(--danger);cursor:pointer;font-size:12px;margin-left:8px">清除</button>
     </div>
+    <button class="btn btn-secondary pack-library-toggle" id="packLibraryToggle" onclick="togglePackLibrary()" aria-expanded="false" aria-controls="packLibraryPanel">选择图库图片</button>
+    <div id="packLibraryPanel" hidden>
+      <input class="form-input" id="packLibrarySearch" type="search" placeholder="搜索品牌或型号，例如 Portra、ILFORD、乐凯" aria-label="搜索胶卷包装图库" oninput="filterPackLibrary(this.value)" onkeydown="packLibraryKeydown(event)">
+      <div class="pack-library-grid" id="packLibraryGrid" aria-label="胶卷包装图库"></div>
+      <div class="pack-library-status" id="packLibraryStatus" role="status">正在加载图库…</div>
+      <div class="pack-library-source" id="packLibrarySource"></div>
+    </div>
+    <p class="pack-captions">图库使用随软件打包的 56 张原始图片；位置、大小、描边会在渲染时生效。</p>
     <div class="slider-row">
       <label>大小</label>
       <input type="range" id="packSize" min="10" max="100" value="80" oninput="document.getElementById('packSizeVal').textContent=this.value+'%'">
@@ -692,7 +742,9 @@ body {
 <script>
 // ===== State =====
 let uploadedImages = []; // [{file, url}]
-let packImageData = null; // {name, type, file}
+let packImageData = null; // user-selected local file, kept while browsing the gallery
+let packCatalog = [];
+let selectedPack = null;
 let config = {
   film_format: '135',
   sub_format: '标准 36×24',
@@ -708,6 +760,7 @@ let config = {
   perf_mode: 'Auto',
   edge_text: '',
   batch_export_enabled: false,
+  pack_preset: '',
   pack_position: 'left',
   pack_size: 80,
   pack_border_stroke: true,
@@ -727,7 +780,7 @@ const SUB_FORMATS = {
 })();
 
 function getApiUrl() {
-  return document.getElementById('apiUrl').value.replace(/\/$/, '');
+  return document.getElementById('apiUrl').value.trim().replace(/\/$/, '') || window.location.origin;
 }
 
 function saveApiUrl() {
@@ -870,22 +923,132 @@ function removeImage(i) {
 }
 
 // ===== Pack Image =====
+function updatePackState() {
+  document.getElementById('packImagePreview').hidden = !packImageData && !selectedPack;
+  const image = document.getElementById('packPreviewImg');
+  const status = document.getElementById('packLibraryStatus');
+  const source = document.getElementById('packLibrarySource');
+  if (packImageData) {
+    if (image.getAttribute('src') !== packImageData.url) image.src = packImageData.url;
+    image.alt = packImageData.name;
+    source.textContent = '自定义图片：' + packImageData.name;
+    if (packCatalog.length) status.textContent = '当前使用自定义图片；点击图库卡片可切换。';
+  } else if (selectedPack) {
+    const url = getApiUrl() + selectedPack.image_url;
+    if (image.getAttribute('src') !== url) image.src = url;
+    image.alt = selectedPack.brand + ' ' + selectedPack.model + ' 包装原图';
+    source.textContent = '所选：' + selectedPack.source_file + ' · ' + selectedPack.width + ' × ' +
+      selectedPack.height + ' px · 用户提供的原图';
+    if (packCatalog.length) status.textContent = '已选用：' + selectedPack.brand + ' ' + selectedPack.model;
+  } else {
+    image.removeAttribute('src');
+    source.textContent = '';
+    if (packCatalog.length) status.textContent = '共 ' + packCatalog.length + ' 款 · 点选包装图后用于渲染';
+  }
+}
+
+function packMatchesQuery(pack, query) {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.every(term => [pack.brand, pack.model, pack.aliases || ''].join(' ').toLowerCase().includes(term));
+}
+
+function renderPackLibrary() {
+  const grid = document.getElementById('packLibraryGrid');
+  const matches = packCatalog.filter(pack => packMatchesQuery(pack, document.getElementById('packLibrarySearch').value));
+  grid.replaceChildren();
+  document.getElementById('packLibraryStatus').textContent = !matches.length ?
+    '没有匹配的包装图，试试其他品牌或型号；也可使用自定义图片。' :
+    '共 ' + matches.length + ' 款 · 点选包装图后用于渲染';
+  for (const pack of matches) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'pack-card';
+    card.dataset.packId = pack.id;
+    card.setAttribute('aria-pressed', String(Boolean(!packImageData && selectedPack && selectedPack.id === pack.id)));
+    card.setAttribute('aria-label', pack.brand + ' ' + pack.model);
+    const image = document.createElement('img');
+    image.src = getApiUrl() + pack.image_url;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.width = 88;
+    image.height = 88;
+    image.draggable = false;
+    const brand = document.createElement('span');
+    brand.className = 'pack-brand';
+    brand.textContent = pack.brand;
+    const model = document.createElement('span');
+    model.className = 'pack-model';
+    model.textContent = pack.model;
+    const chosen = document.createElement('span');
+    chosen.className = 'pack-chosen';
+    chosen.textContent = '已选';
+    card.append(image, brand, model, chosen);
+    card.onclick = () => selectPack(pack.id);
+    grid.appendChild(card);
+  }
+  if (selectedPack) document.getElementById('packLibrarySource').textContent =
+    '所选：' + selectedPack.source_file + ' · ' + selectedPack.width + ' × ' + selectedPack.height + ' px · 用户提供的原图';
+}
+
+async function togglePackLibrary(open) {
+  const panel = document.getElementById('packLibraryPanel');
+  const shouldOpen = typeof open === 'boolean' ? open : panel.hidden;
+  panel.hidden = !shouldOpen;
+  document.getElementById('packLibraryToggle').setAttribute('aria-expanded', String(shouldOpen));
+  if (!shouldOpen) return;
+  if (packCatalog.length) {
+    renderPackLibrary();
+    return;
+  }
+  document.getElementById('packLibraryStatus').textContent = '正在加载内置图库…';
+  try {
+    const resp = await fetch(getApiUrl() + '/api/pack-library');
+    if (!resp.ok) throw new Error('图库服务不可用');
+    const data = await resp.json();
+    if (!Array.isArray(data.packs) || data.packs.some(pack => !pack.id || !pack.image_url)) throw new Error('图库数据格式异常');
+    packCatalog = data.packs;
+    renderPackLibrary();
+  } catch (e) {
+    document.getElementById('packLibraryStatus').textContent = '图库暂不可用，可继续上传自定义图片（' + e.message + '）';
+  }
+}
+
+function filterPackLibrary(query) {
+  renderPackLibrary();
+}
+
+function packLibraryKeydown(event) {
+  if (event.key !== 'ArrowDown' || event.altKey || event.ctrlKey || event.metaKey) return;
+  const first = document.querySelector('#packLibraryGrid .pack-card');
+  if (first) { event.preventDefault(); first.focus(); }
+}
+
+function selectPack(id) {
+  const pack = packCatalog.find(pack => pack.id === id);
+  if (!pack) return;
+  selectedPack = pack;
+  document.querySelectorAll('.pack-card').forEach(card => card.setAttribute('aria-pressed', String(card.dataset.packId === id)));
+  updatePackState();
+  showToast('已选用 ' + pack.brand + ' ' + pack.model);
+}
+
 function handlePackImage(files) {
   if (!files || files.length === 0) return;
   const file = files[0];
-  packImageData = { name: file.name, type: file.type, file: file };
-  const url = URL.createObjectURL(file);
-  document.getElementById('packPreviewImg').src = url;
-  document.getElementById('packImagePreview').style.display = 'block';
+  const old = packImageData;
+  packImageData = { name: file.name, type: file.type, file: file, url: URL.createObjectURL(file) };
+  if (old) URL.revokeObjectURL(old.url);
+  updatePackState();
 }
 
 function clearPackImage() {
   if (packImageData) {
-    URL.revokeObjectURL(document.getElementById('packPreviewImg').src);
+    URL.revokeObjectURL(packImageData.url);
     packImageData = null;
   }
-  document.getElementById('packImagePreview').style.display = 'none';
-  document.getElementById('packFileInput').value = '';
+  selectedPack = null;
+  document.querySelectorAll('.pack-card').forEach(card => card.setAttribute('aria-pressed', 'false'));
+  updatePackState();
 }
 
 // ===== Render =====
@@ -931,10 +1094,11 @@ async function render() {
   const formData = new FormData();
   uploadedImages.forEach(img => formData.append('images', img.file));
 
-  // Pack image — send as separate file field
-  if (packImageData) {
-    formData.append('pack_image_file', packImageData.file);
-  }
+  // Uploaded custom file takes precedence over an already-picked library card.
+  const submittedGalleryId = packImageData ? '' : (selectedPack?.id || '');
+  const submittedCustom = Boolean(packImageData);
+  config.pack_preset = submittedGalleryId;
+  if (packImageData) formData.append('pack_image_file', packImageData.file, packImageData.name);
 
   // Append config params
   Object.entries(config).forEach(([key, val]) => {
@@ -975,16 +1139,28 @@ async function render() {
     document.getElementById('progressText').textContent = '完成！';
 
     const area = document.getElementById('resultArea');
-    area.innerHTML = `<img class="result-img" src="${url}" id="resultImg" alt="渲染结果">`;
+    area.replaceChildren();
+    const rendered = document.createElement('img');
+    rendered.className = 'result-img';
+    rendered.src = url;
+    rendered.id = 'resultImg';
+    rendered.alt = '渲染结果';
+    area.appendChild(rendered);
     document.getElementById('resultActions').hidden = false;
 
     showToast('✅ 渲染成功');
   } catch (e) {
     showToast('❌ ' + e.message);
-    document.getElementById('resultArea').innerHTML = '<div class="result-placeholder">渲染失败<br><small>' + e.message + '</small></div>';
+    const fallback = document.createElement('div');
+    fallback.className = 'result-placeholder';
+    fallback.textContent = '渲染失败：' + e.message;
+    document.getElementById('resultArea').replaceChildren(fallback);
   } finally {
     btn.disabled = false;
     btn.textContent = '🚀 开始渲染';
+    if ((packImageData ? '' : (selectedPack?.id || '')) !== submittedGalleryId || Boolean(packImageData) !== submittedCustom) {
+      showToast('包装图已更改，可重新渲染以应用');
+    }
     setTimeout(() => {
       document.getElementById('progressBar').classList.remove('active');
     }, 2000);
