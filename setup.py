@@ -1,3 +1,4 @@
+import glob
 import os
 import sys
 
@@ -9,7 +10,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from filmsheet._version import __VERSION__
 
 APP = ['main.py']
-DATA_FILES = [('assets/pack-images', ['catalog.json', '胶卷铭牌EINKY.zip'])]
+DATA_FILES = [
+    ('assets/pack-images', ['assets/pack-images/catalog.json',
+                            'assets/pack-images/胶卷铭牌EINKY.zip']),
+    # 渲染器与图库都直接读 photos/ 原图，必须整目录打进 .app
+    ('assets/pack-images/photos', sorted(glob.glob('assets/pack-images/photos/*.jpg'))),
+]
 OPTIONS = {
     'argv_emulation': True,
     # 必须列出全部自研包：py2app 只按packages 递归收集，

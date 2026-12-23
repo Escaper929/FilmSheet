@@ -170,6 +170,19 @@ class TestGalleryUI(unittest.TestCase):
             if not dialog._closed:
                 dialog.close()
 
+    def test_missing_artwork_falls_back_to_readable_cards(self):
+        """素材缺失时卡片不能变成几千像素的空白块。"""
+        from ui.pack_library import PackLibraryDialog
+        with patch("ui.pack_library.pack_image", return_value=None):
+            dialog = PackLibraryDialog(self.root, lambda _pack_id: True)
+            try:
+                tile = dialog._tiles["01-agfa"]
+                self.assertIn("图片不可用", tile.cget("text"))
+                self.assertLessEqual(tile.winfo_reqwidth(), PackLibraryDialog.CARD_W + 40)
+                self.assertLessEqual(tile.winfo_reqheight(), PackLibraryDialog.CARD_H + 40)
+            finally:
+                dialog.close()
+
     def test_templates_keep_saved_film_and_backfill_legacy_preset(self):
         app = self.app
         cfg = {"templates": {

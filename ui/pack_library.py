@@ -367,12 +367,21 @@ class PackLibraryDialog:
                 # L-shaped blue mark across the artwork.
                 wrapper = tk.Frame(self._viewport, bg=self._surface, bd=0,
                                    highlightthickness=0, padx=2, pady=2)
-                tile = tk.Label(wrapper, image=photo, compound='top',
-                                text=pack_label(item) if photo else '图片不可用\n' + item['source_file'],
-                                wraplength=self.CARD_W - 20, justify='center', anchor='center',
-                                bd=1, relief='solid', highlightthickness=0, cursor='hand2',
-                                fg=self._text, bg=self._surface,
-                                width=self.CARD_W - 14, height=self.CARD_H - 8, pady=3)
+                label_opts = dict(
+                    image=photo, compound='top',
+                    text=pack_label(item) if photo else '图片不可用\n' + item['source_file'],
+                    wraplength=self.CARD_W - 20, justify='center', anchor='center',
+                    bd=1, relief='solid', highlightthickness=0, cursor='hand2',
+                    fg=self._text, bg=self._surface, pady=3,
+                )
+                if photo is not None:
+                    # Label 带图片时 width/height 才是像素；没有图片时是字符/行数，
+                    # 148×218 个字符会把卡片撑成几千像素、内容被挤出可视区。
+                    label_opts.update(width=self.CARD_W - 14, height=self.CARD_H - 8)
+                else:
+                    wrapper.configure(width=self.CARD_W, height=self.CARD_H)
+                    wrapper.pack_propagate(False)
+                tile = tk.Label(wrapper, **label_opts)
                 tile.pack(fill=tk.BOTH, expand=True)
                 tile._pack_id = pid
                 tile._wrapper = wrapper

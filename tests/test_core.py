@@ -166,6 +166,22 @@ class TestPackLibrary(unittest.TestCase):
             for word in ("复古包装", "旧包装", "新一代", "双联版"):
                 self.assertNotIn(word, name, item["id"])
 
+    def test_packaging_configs_ship_the_original_photos(self):
+        """打包必须带上 assets/pack-images/photos/。
+
+        漏打这层目录时，打包出来的程序能打开图库但每张卡片都是空白：
+        渲染器与缩略图都从 photos/ 读原图，catalog.json 与 zip 顶不上。
+        （v1.36 的 Windows 包就是这样坏的。）
+        """
+        root = pathlib.Path(__file__).resolve().parent.parent
+        for name in ("main.spec", "Dockerfile", "setup.py"):
+            with self.subTest(config=name):
+                text = (root / name).read_text(encoding="utf-8")
+                self.assertIn("photos", text,
+                              f"{name} 没有引用 assets/pack-images/photos，打包后会丢原图")
+        self.assertTrue((root / "assets" / "pack-images" / "photos").is_dir())
+        self.assertEqual(len(list((root / "assets" / "pack-images" / "photos").glob("*.jpg"))), 56)
+
 # ====================================================================
 # Edge text tests
 # ====================================================================

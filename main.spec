@@ -8,7 +8,10 @@ a = Analysis(
     binaries=[],
     datas=[('assets/icon-1024.png', 'assets'),
            ('assets/pack-images/catalog.json', 'assets/pack-images'),
-           ('assets/pack-images/胶卷铭牌EINKY.zip', 'assets/pack-images')],
+           ('assets/pack-images/胶卷铭牌EINKY.zip', 'assets/pack-images'),
+           # 桌面端渲染与图库缩略图直接从 photos/ 读原图；漏打这层目录会导致
+           # 打包后的程序图库全是空白卡片、包装图叠加失效（v1.36 实际踩过）。
+           ('assets/pack-images/photos', 'assets/pack-images/photos')],
     hiddenimports=[
         'ui',
         'ui.rounded',
