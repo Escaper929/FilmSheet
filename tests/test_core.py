@@ -170,7 +170,7 @@ class TestPackLibrary(unittest.TestCase):
         """打包必须带上 assets/pack-images/photos/。
 
         漏打这层目录时，打包出来的程序能打开图库但每张卡片都是空白：
-        渲染器与缩略图都从 photos/ 读原图，catalog.json 与 zip 顶不上。
+        渲染器与缩略图都从 photos/ 读原图，catalog.json 顶不上。
         （v1.36 的 Windows 包就是这样坏的。）
         """
         root = pathlib.Path(__file__).resolve().parent.parent
@@ -181,6 +181,67 @@ class TestPackLibrary(unittest.TestCase):
                               f"{name} 没有引用 assets/pack-images/photos，打包后会丢原图")
         self.assertTrue((root / "assets" / "pack-images" / "photos").is_dir())
         self.assertEqual(len(list((root / "assets" / "pack-images" / "photos").glob("*.jpg"))), 56)
+
+    def test_packaging_configs_do_not_ship_the_duplicate_archive(self):
+        """胶卷铭牌EINKY.zip 与 photos/ 逐字节相同，不该再随包分发。
+
+        它是 import_pack_images.py 的来源档案，留在仓库里即可；每多打一份
+        就在每个安装包里白背 33 MB（Windows 包因此从 24 MB 涨到 90 MB）。
+        """
+        root = pathlib.Path(__file__).resolve().parent.parent
+        for name in ("main.spec", "Dockerfile", "setup.py"):
+            with self.subTest(config=name):
+                text = (root / name).read_text(encoding="utf-8")
+                for line in text.splitlines():
+                    if "EINKY" in line and not line.lstrip().startswith("#"):
+                        self.fail(f"{name} 仍会打包胶卷铭牌EINKY.zip：{line.strip()}")
+
+    def test_runtime_works_without_the_source_archive(self):
+        """运行时只依赖 photos/：没有 zip 的资源树也必须照样出图。
+
+        这正是安装包里的形态（zip 不再分发），也是 v1.37 之前打包版图库
+        全空白的根因所在 —— catalog 校验当时依赖 zip 的成员表。
+        """
+        import shutil
+        from processor import pack_library as pl
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+        source = root / "assets" / "pack-images"
+        with tempfile.TemporaryDirectory() as tmp:
+            slim = pathlib.Path(tmp) / "pack-images"
+            slim.mkdir()
+            shutil.copyfile(source / "catalog.json", slim / "catalog.json")
+            shutil.copytree(source / "photos", slim / "photos")
+            self.assertFalse((slim / "胶卷铭牌EINKY.zip").exists())
+
+            with mock.patch.object(pl, "_RESOURCE_DIR", slim):
+                pl._entries.cache_clear()
+                try:
+                    packs = pl.film_packs()
+                    self.assertEqual(len(packs), 56)
+                    self.assertIsNotNone(pl.pack_image(packs[0]["id"]))
+                    self.assertEqual(pl.read_pack_bytes(packs[0]["id"]),
+                                     (slim / "photos" / packs[0]["file"]).read_bytes())
+                finally:
+                    pl._entries.cache_clear()
+
+    def test_catalog_entries_require_the_photo_to_match_the_recorded_size(self):
+        """catalog 记的字节数与原图对不上时，该条目必须被剔除。"""
+        from processor import pack_library as pl
+        item = film_packs()[0]
+        photo = pathlib.Path(pack_artwork(item["id"])[1])
+        real = photo.stat().st_size
+        try:
+            with mock.patch.object(pl, "_RESOURCE_DIR", photo.parent.parent):
+                with mock.patch.object(pl, "_photo_matches",
+                                       return_value=False):
+                    pl._entries.cache_clear()
+                    self.assertEqual(pl.film_packs(), ())
+                pl._entries.cache_clear()
+                self.assertEqual(len(pl.film_packs()), 56)
+        finally:
+            pl._entries.cache_clear()
+        self.assertEqual(real, item["bytes"])
 
 # ====================================================================
 # Edge text tests

@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """Installed packaging artwork, shared by desktop, API and renderers.
 
-Only user-supplied originals from the bundled archive are served. No network,
-no sandbox path, and no user-supplied server-side file path is accepted here.
+Only the user-supplied originals that ship inside ``assets/pack-images/photos``
+are served. No network, no sandbox path, and no user-supplied server-side file
+path is accepted here.
 """
 from functools import lru_cache
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
-from zipfile import BadZipFile, ZipFile
 
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -28,12 +29,14 @@ def _entries():
             pack_id, filename = item["id"], item["file"]
             brand, model = item["brand"], item["model"]
             w, h = item["width"], item["height"]
+            size = item["bytes"]
             if (not all(isinstance(v, str) and v for v in (pack_id, filename, brand, model))
                     or not _PACK_ID.fullmatch(pack_id)
                     or filename != pack_id + ".jpg"
                     or item["format"] != "JPEG" or type(w) is not int or type(h) is not int
                     or w < 1 or w != h or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
-                    or f"{item.get('source', '')}/{item.get('source_file', '')}" not in _archive_names()):
+                    or type(size) is not int or size < 1
+                    or not _photo_matches(filename, size)):
                 continue
         except (KeyError, TypeError, AttributeError):
             continue
@@ -42,13 +45,17 @@ def _entries():
     return tuple(packs)
 
 
-@lru_cache(maxsize=1)
-def _archive_names():
+def _photo_matches(filename: str, size: int) -> bool:
+    """原图必须真的在 photos/ 里，且字节数与 catalog 记录一致。
+
+    过去这里比的是 ``胶卷铭牌EINKY.zip`` 的成员表 —— 于是每个安装包都得再
+    塞一份 33 MB 的归档，而 photos/ 里的原图与归档成员逐字节相同（catalog
+    里的 sha256 就是按归档内容算的）。现在只校验真正会被读到的那一份。
+    """
     try:
-        with ZipFile(_RESOURCE_DIR / "胶卷铭牌EINKY.zip") as archive:
-            return frozenset(archive.namelist())
-    except (OSError, BadZipFile):
-        return frozenset()
+        return (_RESOURCE_DIR / "photos" / filename).stat().st_size == size
+    except OSError:
+        return False
 
 
 def film_packs():
@@ -108,15 +115,15 @@ def read_pack_bytes(pack_id: str):
     found = pack_artwork(pack_id)
     if found is None:
         return None
-    entry, _ = found
+    entry, path = found
     try:
-        with ZipFile(_RESOURCE_DIR / "胶卷铭牌EINKY.zip") as archive:
-            member = f"{entry['source']}/{entry['source_file']}"
-            if member not in archive.namelist():
-                return None
-            return archive.read(member)
-    except (OSError, BadZipFile):
+        raw = path.read_bytes()
+    except OSError:
         return None
+    expected = entry.get("sha256")
+    if isinstance(expected, str) and sha256(raw).hexdigest() != expected:
+        return None
+    return raw
 
 
 def selected_pack_image(config: dict):

@@ -16,7 +16,7 @@ COPY api/sw.js .
 COPY api/icon-192.png .
 COPY api/icon-512.png .
 COPY assets/pack-images/catalog.json ./assets/pack-images/catalog.json
-COPY assets/pack-images/胶卷铭牌EINKY.zip ./assets/pack-images/
+# 胶卷铭牌EINKY.zip 只是导入来源，与 photos/ 逐字节相同，不必进镜像。
 COPY assets/pack-images/photos/ ./assets/pack-images/photos/
 COPY processor/ ./processor/
 COPY engine/ ./engine/

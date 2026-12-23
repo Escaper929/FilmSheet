@@ -8,9 +8,10 @@ a = Analysis(
     binaries=[],
     datas=[('assets/icon-1024.png', 'assets'),
            ('assets/pack-images/catalog.json', 'assets/pack-images'),
-           ('assets/pack-images/胶卷铭牌EINKY.zip', 'assets/pack-images'),
            # 桌面端渲染与图库缩略图直接从 photos/ 读原图；漏打这层目录会导致
            # 打包后的程序图库全是空白卡片、包装图叠加失效（v1.36 实际踩过）。
+           # 胶卷铭牌EINKY.zip 只是导入素材时的来源档案，与 photos/ 逐字节相同，
+           # 不再随包分发（否则每个安装包白白多背 33 MB）。
            ('assets/pack-images/photos', 'assets/pack-images/photos')],
     hiddenimports=[
         'ui',
