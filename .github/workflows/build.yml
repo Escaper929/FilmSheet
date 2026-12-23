@@ -59,7 +59,10 @@ jobs:
   build-macos-arm64:
     needs: test
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
-    runs-on: macos-latest
+    # 不用 macos-latest：它现在指向最新的 macos-26-arm64 镜像，runner 容量最紧，
+    # 排队超过 15 分钟的任务会被平台直接取消（2026-12-23 连踩两次）。
+    # macos-15 同为 arm64，但池子成熟得多。下面的 lipo 断言会挡住架构跑偏。
+    runs-on: macos-15
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
