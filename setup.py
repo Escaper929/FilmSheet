@@ -18,6 +18,8 @@ OPTIONS = {
                  'ui', 'processor', 'engine', 'utils', 'filmsheet', 'archive'],
     'includes': ['tkinter', 'PIL', 'PIL.ImageTk', 'ttkthemes',
                  'ui.rounded', 'ui.icons', 'ui.archive_page', 'ui.aa', 'ui.pack_library',
+                 'ui.about_dialog',
+                 'filmsheet.updater',
                  'processor.pack_library',
                  'archive.models', 'archive.store', 'archive.service',
                  'archive.thumbs'],

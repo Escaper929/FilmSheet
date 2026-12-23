@@ -46,6 +46,8 @@ def main():
     # 表现是「点按钮没反应」。挂到 root 上而不是留成局部变量——引用活得和窗口一样久，
     # 也不会被静态检查报成 unused variable。
     root.app = App(root)
+    # 启动 1.5 秒后后台检查一次更新（24 小时内不重复；只在有新版本时提示）。
+    root.after(1500, root.app.auto_check_update)
     root.mainloop()
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PIL import Image
 
 from processor.edge_text import generate_edge_text
-from processor.pack_library import film_packs, pack_artwork, pack_image, read_pack_bytes, selected_pack_image
+from processor.pack_library import (film_packs, pack_artwork, pack_film_name, pack_image,
+                                    read_pack_bytes, selected_pack_image)
 from processor.filename_utils import generate_output_filename
 from processor.image_pipeline import (
     process_135_image,
@@ -144,6 +145,26 @@ class TestPackLibrary(unittest.TestCase):
         self.assertEqual(len(fuji), 1)
         self.assertTrue(pack_matches(fuji[0], "旧包装 C200"))
         self.assertFalse(pack_matches(fuji[0], "SHD 400"))
+
+    def test_film_name_for_shooting_info_drops_packaging_edition_words(self):
+        self.assertEqual(pack_film_name("25-kodak"), "KODAK Portra 400")
+        self.assertEqual(pack_film_name("16-kodak"), "KODAK Ektachrome E100")
+        self.assertEqual(pack_film_name("20-kodak"), "KODAK Ektar 100")
+        self.assertEqual(pack_film_name("21-kodak"), "KODAK Gold")
+        self.assertEqual(pack_film_name("42-lucky"), "LUCKY SHD 400")
+        self.assertEqual(pack_film_name("49-fujifilm"), "FUJIFILM C200")
+        self.assertEqual(pack_film_name("52-fujifilm"), "FUJIFILM Provia 100F / RDP III")
+        self.assertEqual(pack_film_name("40-lucky"), "LUCKY Color 200")
+        self.assertEqual(pack_film_name("01-agfa"), "AGFA AgfaPhoto 400")
+        self.assertEqual(pack_film_name("08-ilford"), "ILFORD HP5 Plus")
+        self.assertEqual(pack_film_name("not-bundled"), "")
+        self.assertEqual(pack_film_name("../25-kodak"), "")
+        # Every packaged stock yields a non-empty name with no leftover packaging word.
+        for item in film_packs():
+            name = pack_film_name(item["id"])
+            self.assertTrue(name, item["id"])
+            for word in ("复古包装", "旧包装", "新一代", "双联版"):
+                self.assertNotIn(word, name, item["id"])
 
 # ====================================================================
 # Edge text tests

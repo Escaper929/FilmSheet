@@ -73,6 +73,36 @@ def pack_image(pack_id: str):
     return found[1] if found else None
 
 
+# 同一款胶卷可能有多个包装版本（复古 / 旧包装 / 新一代 / 双联版）。
+# 这些词只说明包装，不属于胶卷型号，自动填入拍摄信息时要丢掉。
+_PACKAGING_WORDS = ("复古包装", "旧包装", "新一代", "双联版")
+
+
+def pack_film_name(pack_id: str) -> str:
+    """可供拍摄信息「胶卷」栏自动填入的胶卷名（品牌 + 型号）。
+
+    例：25-kodak → "KODAK Portra 400"；16-kodak（复古包装）→ "KODAK Ektachrome E100"。
+    未收录或非法 ID 返回空串。包装图本身与 catalog 不受影响。
+    """
+    if not isinstance(pack_id, str) or not _PACK_ID.fullmatch(pack_id):
+        return ""
+    for entry in _entries():
+        if entry["id"] != pack_id:
+            continue
+        brand, model = entry["brand"], entry["model"]
+        name = f"{brand} {model}"
+        # 型号自带品牌前缀（如 LUCKY + "Lucky Color 200"）时不要重复写两遍；
+        # 只在整个词匹配时合并，避免把 AgfaPhoto 切成 Photo。
+        if model.casefold().startswith(brand.casefold()):
+            rest = model[len(brand):]
+            if not rest or rest[0] in " -/":
+                name = f"{brand}{rest}"
+        for word in _PACKAGING_WORDS:
+            name = name.replace(word, " ")
+        return re.sub(r"\s+", " ", name).strip()
+    return ""
+
+
 def read_pack_bytes(pack_id: str):
     """Original JPG bytes for a built-in or None; never open arbitrary paths."""
     found = pack_artwork(pack_id)

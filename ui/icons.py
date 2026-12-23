@@ -130,6 +130,15 @@ def draw_icon(canvas, name, cx, cy, size, color, tags=(), bg=None):
         add(_line(canvas, [cx - s * 0.28, cy + s * 0.2, cx + s * 0.28, cy + s * 0.2],
                   color, w, tags))
 
+    elif name == "info":
+        # 信息：圆圈 + 圆点 + 竖线
+        add(canvas.create_oval(cx - s * 0.95, cy - s * 0.95, cx + s * 0.95, cy + s * 0.95,
+                               outline=color, width=w, tags=tags))
+        r = s * 0.16
+        add(canvas.create_oval(cx - r, cy - s * 0.52 - r, cx + r, cy - s * 0.52 + r,
+                               fill=color, outline="", tags=tags))
+        add(_line(canvas, [cx, cy - s * 0.1, cx, cy + s * 0.5], color, w, tags))
+
     elif name == "search":
         # 放大镜：镜圈 + 斜柄
         r = s * 0.62

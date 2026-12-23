@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 
 import os
+import queue
 import sys
 import threading
+import time
 import json
 import ctypes
 import tkinter as tk
@@ -20,7 +22,7 @@ from processor.config_schema import (
     THUMB_WIDTH_MIN,
     default_sub_format,
 )
-from processor.pack_library import film_packs, pack_image
+from processor.pack_library import film_packs, pack_image, pack_film_name
 
 # 页面标题 + 分段导航图标（顺序即导航顺序）
 PAGES = [
@@ -197,6 +199,8 @@ class App:
 
         self.processor = None
         self.info_labels = {}
+        self._update_info = None      # 自动检查发现的新版本（ReleaseInfo）
+        self._update_queue = queue.Queue()
         self.pending_roll = None      # 渲染成功后回写的卷宗（主线程用）
         self.font = _pick_font(root)          # 主字体家族（见 _FONT_CANDIDATES）
         self._font_widgets = []               # 需随主题更新字体的控件
@@ -402,7 +406,15 @@ class App:
         self.vars['pack_preset'].set(pack_id)
         self.refresh_pack_combo()
         self.vars['pack_image'].set(self.vars['pack_custom'].get())
+        self._fill_film_from_pack(pack_id)
         return True
+
+    def _fill_film_from_pack(self, pack_id):
+        """联动：选定内置包装图后，把对应胶卷名填入拍摄信息的「胶卷」栏。"""
+        name = pack_film_name(pack_id)
+        if name:
+            self.vars['info_film'].set(name)
+        return name
 
     def refresh_pack_combo(self):
         existing_paths = [p for p in self.pack_history if os.path.isfile(p)]
@@ -428,10 +440,19 @@ class App:
         val = self._pack_combo_display.get()
         labels = {f"内置 · {item['brand']} {item['model']}": item["id"] for item in film_packs()}
         if val in labels:
-            self.use_pack_preset(labels[val])
+            pack_id = labels[val]
+            # refresh_pack_combo() 写显示值时也会走到这里；已经选中的内置图库
+            # 不再重复应用，否则模板里的「胶卷」会被联动覆盖。
+            if self.vars['pack_preset'].get() == pack_id:
+                return
+            self.use_pack_preset(pack_id)
             return
         if val == "(无)":
-            self.clear_pack_image()
+            if self.vars['pack_preset'].get() or self.vars['pack_image'].get():
+                self.clear_pack_image()
+            return
+        if (self.vars['pack_custom'].get() == val and self.vars['pack_image'].get() == val
+                and not self.vars['pack_preset'].get()):
             return
         self.vars['pack_preset'].set("")
         self.vars['pack_custom'].set(val)
@@ -487,6 +508,10 @@ class App:
         self.theme_btn = self._pill(btn_row, text="浅色", command=self.toggle_theme,
                                     variant="ghost", icon="sun", height=30)
         self.theme_btn.pack(side=tk.LEFT, padx=(14, 0))
+
+        self.about_btn = self._pill(btn_row, text="关于", command=self.show_about,
+                                    variant="ghost", icon="info", height=30)
+        self.about_btn.pack(side=tk.LEFT, padx=(6, 0))
 
         self.preview_btn = self._pill(btn_row, text="预览", command=self.preview_process,
                                       variant="secondary", icon="eye")
@@ -556,6 +581,8 @@ class App:
                 self.cancel_process()
             elif event.state & 4 and event.keysym == 'o':  # Ctrl+O
                 self.browse_input()
+            elif event.keysym == 'F1':
+                self.show_about()
 
         self.root.bind_all('<Key>', _on_key)
 
@@ -838,6 +865,9 @@ class App:
                 combo.set(current_val)
                 combo.bind("<Return>", lambda e, k=key: self.update_field_history(k))
 
+        ttk.Label(b, text="在「外观 → 胶卷包装图」选择内置图库图片时，「胶卷」会按包装自动填入对应型号，可再手动修改。",
+                  style="CardMuted.TLabel").grid(row=4, column=0, columnspan=6, sticky=tk.W, pady=(9, 0))
+
         # 收尾：刷新可选控件
         self._refresh_tmpl_combo()
         self._update_batch_checkbox_label()
@@ -946,6 +976,14 @@ class App:
             pack_img = tmpl.get('pack_image', '')
             if pack_img and not os.path.isfile(pack_img):
                 messagebox.showwarning("提示", f"模板中的包装图片不存在: {pack_img}")
+        else:
+            # 内置图库之外若还记着一张自定义包装图，保留下来，清除图库选项后可恢复。
+            saved_image = tmpl.get('pack_image', '')
+            if saved_image and not saved_image.startswith("内置 · ") and saved_image != "(无)":
+                self.vars['pack_custom'].set(saved_image)
+            if not str(tmpl.get('info_film', '') or '').strip():
+                # 旧模板只存了 pack_preset、没存胶卷栏：按包装补上，和新联动保持一致。
+                self._fill_film_from_pack(preset)
         self.refresh_pack_combo()
         self.refresh_pack_combo()
         self.set_status(f"已加载模板: {name}")
@@ -1353,6 +1391,70 @@ class App:
         if self.processor:
             self.processor.cancel()
             self.set_status("取消中...", "warning")
+
+    def show_about(self):
+        """打开「关于」面板；已经开着时只把它提回前台，不叠出第二个。"""
+        from ui.about_dialog import AboutDialog
+        existing = getattr(self, "_about_dialog", None)
+        if existing is not None and existing.alive():
+            existing.lift()
+            return
+        self._about_dialog = AboutDialog(self.root, colors=self.colors, fonts=self.fonts,
+                                         known_update=self._update_info,
+                                         on_update_found=self._remember_update)
+
+    # ---------------- 在线检查更新（只提示 + 打开下载页） ----------------
+    UPDATE_CHECK_INTERVAL = 24 * 3600
+
+    def auto_check_update(self):
+        """启动后调用：距上次检查满 24 小时才在后台查一次 GitHub Release。"""
+        if os.environ.get("FILMSHEET_NO_UPDATE_CHECK"):
+            return
+        try:
+            last = float(load_config().get("last_update_check", 0) or 0)
+        except (TypeError, ValueError):
+            last = 0
+        if time.time() - last < self.UPDATE_CHECK_INTERVAL:
+            return
+
+        def worker():
+            info = None
+            try:
+                from filmsheet import updater
+                info = updater.check_for_update()
+            except Exception:
+                info = None
+            # 工作线程不直接碰 Tk，结果放队列由主线程轮询。
+            self._update_queue.put(info)
+
+        threading.Thread(target=worker, daemon=True, name="filmsheet-update-check").start()
+        self.root.after(80, self._poll_auto_update_result)
+
+    def _poll_auto_update_result(self):
+        try:
+            info = self._update_queue.get_nowait()
+        except queue.Empty:
+            try:
+                self.root.after(80, self._poll_auto_update_result)
+            except (tk.TclError, RuntimeError):
+                pass
+            return
+        self._finish_auto_update_check(info)
+
+    def _finish_auto_update_check(self, info):
+        # 无论成功、失败都记下时间，避免离线时每次启动都卡在同一个请求上。
+        try:
+            cfg = load_config()
+            cfg["last_update_check"] = int(time.time())
+            save_config(cfg)
+        except Exception:
+            pass
+        if info is not None and info.has_update:
+            self._remember_update(info)
+
+    def _remember_update(self, info):
+        self._update_info = info
+        self.set_status(f"发现新版本 v{info.latest}，可在「关于」中前往下载", "warning")
 
     # ---------------- 主题相关 ----------------
 

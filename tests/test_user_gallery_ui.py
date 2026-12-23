@@ -135,6 +135,56 @@ class TestGalleryUI(unittest.TestCase):
         self.assertEqual(app.pack_combo.get(), self.custom)
         self.assertEqual(app.vars['pack_image'].get(), self.custom)
 
+    def test_selecting_pack_autofills_shooting_info_film(self):
+        app = self.app
+        app.vars['info_film'].set("手动填写")
+        self.assertTrue(app.use_pack_preset("25-kodak"))
+        self.assertEqual(app.vars['info_film'].get(), "KODAK Portra 400")
+        app.use_pack_preset("16-kodak")
+        self.assertEqual(app.vars['info_film'].get(), "KODAK Ektachrome E100")
+        # Refreshing the combo (template load etc.) must not clobber a manual edit.
+        app.vars['info_film'].set("我的 Portra")
+        app.refresh_pack_combo()
+        self.assertEqual(app.vars['info_film'].get(), "我的 Portra")
+        # Picking a bundled entry from the dropdown links the film field too.
+        app._pack_combo_display.set("内置 · ILFORD HP5 Plus")
+        self.assertEqual(app.vars['pack_preset'].get(), "08-ilford")
+        self.assertEqual(app.vars['info_film'].get(), "ILFORD HP5 Plus")
+        # Choosing a local file or clearing the pack leaves the film field alone.
+        app._pack_combo_display.set(self.custom)
+        self.assertEqual(app.vars['pack_preset'].get(), "")
+        self.assertEqual(app.vars['info_film'].get(), "ILFORD HP5 Plus")
+        app.clear_pack_image()
+        self.assertEqual(app.vars['info_film'].get(), "ILFORD HP5 Plus")
+
+    def test_gallery_apply_autofills_shooting_info_film(self):
+        from ui.pack_library import PackLibraryDialog
+        dialog = PackLibraryDialog(self.root, self.app.use_pack_preset,
+                                   colors=self.app.colors)
+        try:
+            dialog.select("08-ilford")
+            dialog.apply()
+            self.assertEqual(self.app.vars['pack_preset'].get(), "08-ilford")
+            self.assertEqual(self.app.vars['info_film'].get(), "ILFORD HP5 Plus")
+        finally:
+            if not dialog._closed:
+                dialog.close()
+
+    def test_templates_keep_saved_film_and_backfill_legacy_preset(self):
+        app = self.app
+        cfg = {"templates": {
+            "saved": {"pack_preset": "25-kodak", "info_film": "我的 Portra", "pack_image": ""},
+            "legacy": {"pack_preset": "09-ilford"},
+        }}
+        app.vars['current_template'].set("saved")
+        with patch("ui.app.load_config", return_value=cfg):
+            app.load_selected_template()
+        self.assertEqual(app.vars['info_film'].get(), "我的 Portra")
+        app.vars['current_template'].set("legacy")
+        with patch("ui.app.load_config", return_value=cfg):
+            app.load_selected_template()
+        self.assertEqual(app.vars['info_film'].get(), "ILFORD Pan 100")
+
 
 class TestGalleryScrolling(unittest.TestCase):
     """Regression tests for scrolling through all 56 bundled packages."""
