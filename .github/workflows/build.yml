@@ -106,7 +106,37 @@ jobs:
       - name: 压缩 macOS 产物
         run: |
           cd dist
-          zip -r ../FilmSheet-macOS-arm64.zip FilmSheet.app
+          # -y：把软链按软链存，而不是解引用后复制一份实体文件。
+          # PyInstaller 的 .app 里 Contents/Resources 与 Contents/Frameworks
+          # 互相交叉软链（Python.framework、PIL、base_library.zip 等两边都有），
+          # `zip -r` 会把它们各存两遍 —— 产物体积直接翻倍（292 MB → 146 MB）。
+          zip -ry ../FilmSheet-macOS-arm64.zip FilmSheet.app
+
+      - name: 校验压缩包保留 .app 软链
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import stat, zipfile
+          z = zipfile.ZipFile('FilmSheet-macOS-arm64.zip')
+          links = [i for i in z.infolist() if stat.S_ISLNK(i.external_attr >> 16)]
+          print('symlink entries:', len(links))
+          if not links:
+              print('::error::压缩包里没有软链，解压后的 .app 结构是坏的')
+              raise SystemExit(1)
+          PY
+
+      - name: 校验解压后的 .app 可用
+        shell: bash
+        run: |
+          rm -rf verify && mkdir verify
+          unzip -q FilmSheet-macOS-arm64.zip -d verify
+          test -x verify/FilmSheet.app/Contents/MacOS/FilmSheet
+          # 软链没被还原的话，Framework 里的 python 就跑不起来。
+          PYBIN=$(find verify/FilmSheet.app -path '*Python.framework/Versions/*/bin/python3' -type f | head -1)
+          test -n "$PYBIN"
+          "$PYBIN" -c "print('bundled python ok')"
+          echo "解包后软链数量: $(find verify/FilmSheet.app -type l | wc -l)"
+          du -sh verify/FilmSheet.app FilmSheet-macOS-arm64.zip
 
       - name: 上传 macOS arm64 产物
         uses: actions/upload-artifact@v4
@@ -165,7 +195,33 @@ jobs:
       - name: 压缩 macOS 产物
         run: |
           cd dist
-          zip -r ../FilmSheet-macOS-x86.zip FilmSheet.app
+          # 同 arm64 侧：-y 保留软链，否则 Framework 与资源在包里各存两遍。
+          zip -ry ../FilmSheet-macOS-x86.zip FilmSheet.app
+
+      - name: 校验压缩包保留 .app 软链
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import stat, zipfile
+          z = zipfile.ZipFile('FilmSheet-macOS-x86.zip')
+          links = [i for i in z.infolist() if stat.S_ISLNK(i.external_attr >> 16)]
+          print('symlink entries:', len(links))
+          if not links:
+              print('::error::压缩包里没有软链，解压后的 .app 结构是坏的')
+              raise SystemExit(1)
+          PY
+
+      - name: 校验解压后的 .app 可用
+        shell: bash
+        run: |
+          rm -rf verify && mkdir verify
+          unzip -q FilmSheet-macOS-x86.zip -d verify
+          test -x verify/FilmSheet.app/Contents/MacOS/FilmSheet
+          PYBIN=$(find verify/FilmSheet.app -path '*Python.framework/Versions/*/bin/python3' -type f | head -1)
+          test -n "$PYBIN"
+          "$PYBIN" -c "print('bundled python ok')"
+          echo "解包后软链数量: $(find verify/FilmSheet.app -type l | wc -l)"
+          du -sh verify/FilmSheet.app FilmSheet-macOS-x86.zip
 
       - name: 上传 macOS x86_64 产物
         uses: actions/upload-artifact@v4
