@@ -3,6 +3,7 @@
 import io
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -202,7 +203,12 @@ class TestRenderAPI(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
 
-    def test_bundled_pack_is_rendered_and_takes_precedence_over_an_upload(self):
+    @patch("processor.renderers_135.time")
+    def test_bundled_pack_is_rendered_and_takes_precedence_over_an_upload(self, mock_time):
+        # 135 边字的随机位置以 int(time.time()) 为种子：两次渲染跨秒就会不同，
+        # 导致「上传优先于 preset」的字节比对偶发失败。这里冻结渲染器的时间，
+        # 保证同参数两次渲染逐字节一致，测的仍是优先级本身。
+        mock_time.time.return_value = 1700000000
         packs = self.client.get("/api/pack-library").json()["packs"]
         self.assertEqual(len(packs), 56)
         pack = next(p for p in packs if p["source_file"] == "KODAK PORTRA400.jpg")
