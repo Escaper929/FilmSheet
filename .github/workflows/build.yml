@@ -128,14 +128,27 @@ jobs:
       - name: 校验解压后的 .app 可用
         shell: bash
         run: |
+          # Resources 与 Frameworks 之间是软链，两侧都必须能读到素材；
+          # 任何一侧被解成普通文件/目录，图库就会变回空白卡片。
+          check_app() {
+            APP=$1
+            test -x $APP/Contents/MacOS/FilmSheet
+            test -n "$(find $APP/Contents/Frameworks/Python.framework -name 'Python' -type f | head -1)"
+            test -f $APP/Contents/Resources/assets/pack-images/catalog.json
+            test -f $APP/Contents/Frameworks/assets/pack-images/catalog.json
+            COUNT=$(ls $APP/Contents/Frameworks/assets/pack-images/photos/*.jpg | wc -l)
+            test "$COUNT" -eq 56 || { echo "::error::素材只有 $COUNT 张（应为 56）"; exit 1; }
+          }
+          # ditto 是 Apple 自己的归档工具（Archive Utility 同源）；
+          # unzip 是 Info-ZIP 的 Unix 版。两条路都必须还原出完好的 .app。
           rm -rf verify && mkdir verify
-          unzip -q FilmSheet-macOS-arm64.zip -d verify
-          test -x verify/FilmSheet.app/Contents/MacOS/FilmSheet
-          # 软链没被还原的话，Framework 里的 python 就跑不起来。
-          PYBIN=$(find verify/FilmSheet.app -path '*Python.framework/Versions/*/bin/python3' -type f | head -1)
-          test -n "$PYBIN"
-          "$PYBIN" -c "print('bundled python ok')"
-          echo "解包后软链数量: $(find verify/FilmSheet.app -type l | wc -l)"
+          ditto -x -k FilmSheet-macOS-arm64.zip verify
+          echo "ditto 解出软链: $(find verify/FilmSheet.app -type l | wc -l)"
+          check_app verify/FilmSheet.app
+          rm -rf verify2 && mkdir verify2
+          unzip -q FilmSheet-macOS-arm64.zip -d verify2
+          echo "unzip 解出软链: $(find verify2/FilmSheet.app -type l | wc -l)"
+          check_app verify2/FilmSheet.app
           du -sh verify/FilmSheet.app FilmSheet-macOS-arm64.zip
 
       - name: 上传 macOS arm64 产物
@@ -214,13 +227,24 @@ jobs:
       - name: 校验解压后的 .app 可用
         shell: bash
         run: |
+          # 同 arm64 侧：两条解压路径都要还原出完好的 .app。
+          check_app() {
+            APP=$1
+            test -x $APP/Contents/MacOS/FilmSheet
+            test -n "$(find $APP/Contents/Frameworks/Python.framework -name 'Python' -type f | head -1)"
+            test -f $APP/Contents/Resources/assets/pack-images/catalog.json
+            test -f $APP/Contents/Frameworks/assets/pack-images/catalog.json
+            COUNT=$(ls $APP/Contents/Frameworks/assets/pack-images/photos/*.jpg | wc -l)
+            test "$COUNT" -eq 56 || { echo "::error::素材只有 $COUNT 张（应为 56）"; exit 1; }
+          }
           rm -rf verify && mkdir verify
-          unzip -q FilmSheet-macOS-x86.zip -d verify
-          test -x verify/FilmSheet.app/Contents/MacOS/FilmSheet
-          PYBIN=$(find verify/FilmSheet.app -path '*Python.framework/Versions/*/bin/python3' -type f | head -1)
-          test -n "$PYBIN"
-          "$PYBIN" -c "print('bundled python ok')"
-          echo "解包后软链数量: $(find verify/FilmSheet.app -type l | wc -l)"
+          ditto -x -k FilmSheet-macOS-x86.zip verify
+          echo "ditto 解出软链: $(find verify/FilmSheet.app -type l | wc -l)"
+          check_app verify/FilmSheet.app
+          rm -rf verify2 && mkdir verify2
+          unzip -q FilmSheet-macOS-x86.zip -d verify2
+          echo "unzip 解出软链: $(find verify2/FilmSheet.app -type l | wc -l)"
+          check_app verify2/FilmSheet.app
           du -sh verify/FilmSheet.app FilmSheet-macOS-x86.zip
 
       - name: 上传 macOS x86_64 产物
