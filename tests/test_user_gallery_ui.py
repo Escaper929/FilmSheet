@@ -100,9 +100,10 @@ class TestGalleryUI(unittest.TestCase):
             self.assertEqual(app.vars['pack_preset'].get(), "25-kodak")
             self.assertEqual(app.vars['pack_image'].get(), self.custom)
             app.clear_pack_image()
-            self.assertEqual(app.vars['pack_image'].get(), self.custom)
+            self.assertEqual(app.vars['pack_image'].get(), "")
+            self.assertEqual(app.vars['pack_custom'].get(), "")
             self.assertFalse(app.vars['pack_preset'].get())
-            self.assertEqual(app.pack_combo.get(), self.custom)
+            self.assertEqual(app.pack_combo.get(), "(无)")
         finally:
             if not dialog._closed:
                 dialog.close()
@@ -121,6 +122,18 @@ class TestGalleryUI(unittest.TestCase):
         finally:
             dialog.close()
             dialog.close()
+
+    def test_browse_local_custom_pack_image_is_kept_and_selected(self):
+        app = self.app
+        from processor.pack_library import selected_pack_image
+        with patch("ui.app.filedialog.askopenfilename", return_value=self.custom):
+            app.browse_pack_image()
+        self.assertEqual(app.vars['pack_preset'].get(), "")
+        self.assertEqual(app.vars['pack_custom'].get(), self.custom)
+        self.assertEqual(app.vars['pack_image'].get(), self.custom)
+        self.assertEqual(app.pack_combo.get(), self.custom)
+        config = {k: v.get() if hasattr(v, "get") else v for k, v in app.vars.items()}
+        self.assertEqual(selected_pack_image(config), self.custom)
 
     def test_use_legacy_template_without_gallery_preset(self):
         app = self.app

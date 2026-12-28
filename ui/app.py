@@ -139,6 +139,9 @@ class App:
 
         cfg = load_config()
         self.pack_history = cfg.get("pack_images", [])
+        # Guard against the combobox display trace firing during programmatic
+        # refreshes; it must only react to the user's own selection.
+        self._pack_combo_updating = False
 
         # 银盐册：领域层无 Tk 依赖，这里只做实例持有。
         # 自动建卷默认开启，可在银盐册页面关掉。
@@ -380,13 +383,16 @@ class App:
             filetypes=[("图片文件", "*.jpg *.jpeg *.png *.bmp *.tiff")]
         )
         if path:
+            path = os.path.abspath(path)
             self.pack_history = add_pack_image_history(path)
             self.vars['pack_preset'].set("")
+            self.vars['pack_custom'].set(path)
             self.vars['pack_image'].set(path)
             self.refresh_pack_combo()
 
     def clear_pack_image(self):
         self.vars['pack_preset'].set("")
+        self.vars['pack_custom'].set("")
         self.vars['pack_image'].set("")
         self.refresh_pack_combo()
 
@@ -422,19 +428,25 @@ class App:
         packs = {item["id"]: f"内置 · {item['brand']} {item['model']}" for item in film_packs()}
         preset = self.vars['pack_preset'].get()
         if preset and preset in packs:
-            self.pack_combo.configure(values=[packs[preset], "(无)"] + existing_paths)
-            self.pack_combo.set(packs[preset])
-            return
-        current = self.vars['pack_custom'].get()
-        labels = {label: pack_id for pack_id, label in packs.items()}
-        self.pack_combo.configure(values=["(无)"] + existing_paths + list(labels))
-        if current in existing_paths + ["(无)"]:
-            self.pack_combo.set(current)
-        elif not current:
-            self.pack_combo.set("(无)")
+            values = [packs[preset], "(无)"] + existing_paths
+            shown = packs[preset]
         else:
-            # A restored template or an edited path need not be in recent history.
-            self.pack_combo.set(current if os.path.isfile(current) else "(无)")
+            current = self.vars['pack_custom'].get()
+            labels = {label: pack_id for pack_id, label in packs.items()}
+            values = ["(无)"] + existing_paths + list(labels)
+            if current in existing_paths + ["(无)"]:
+                shown = current
+            elif not current:
+                shown = "(无)"
+            else:
+                # A restored template or an edited path need not be in recent history.
+                shown = current if os.path.isfile(current) else "(无)"
+        self._pack_combo_updating = True
+        try:
+            self.pack_combo.configure(values=values)
+            self.pack_combo.set(shown)
+        finally:
+            self._pack_combo_updating = False
 
     def on_pack_combo_change(self, event=None):
         val = self._pack_combo_display.get()
@@ -459,6 +471,8 @@ class App:
         self.vars['pack_image'].set(val)
 
     def _on_pack_combo_text(self, *_args):
+        if getattr(self, "_pack_combo_updating", False):
+            return
         if getattr(self, "pack_combo", None) is not None:
             self.on_pack_combo_change()
 
@@ -745,10 +759,8 @@ class App:
         b.columnconfigure(1, weight=1)
 
         ttk.Label(b, text="图片", font=self.fonts["body"]).grid(row=0, column=0, sticky=tk.W)
-        self.pack_combo = ttk.Combobox(b, textvariable=self.vars['pack_custom'],
-                                       state="readonly", width=24, font=self.fonts["body"])
+        self.pack_combo = ttk.Combobox(b, state="readonly", width=24, font=self.fonts["body"])
         self.pack_combo.grid(row=0, column=1, sticky=tk.EW, padx=8)
-        self.pack_combo.bind("<<ComboboxSelected>>", self.on_pack_combo_change)
         self._card_pill(b, text="图库", command=self.browse_pack_library).grid(
             row=0, column=2, padx=(8, 6))
         self._card_pill(b, text="浏览", command=self.browse_pack_image).grid(
@@ -780,7 +792,6 @@ class App:
 
         # Do not bind the selection variable to the caption. Tk's string
         # variable synchronization would replace the actual file/preset.
-        self.pack_combo.configure(textvariable="")
         self._pack_combo_display = tk.StringVar(value="")
         self.pack_combo.configure(textvariable=self._pack_combo_display)
         self.pack_combo.bind("<<ComboboxSelected>>", self.on_pack_combo_change)
@@ -984,7 +995,6 @@ class App:
             if not str(tmpl.get('info_film', '') or '').strip():
                 # 旧模板只存了 pack_preset、没存胶卷栏：按包装补上，和新联动保持一致。
                 self._fill_film_from_pack(preset)
-        self.refresh_pack_combo()
         self.refresh_pack_combo()
         self.set_status(f"已加载模板: {name}")
 
